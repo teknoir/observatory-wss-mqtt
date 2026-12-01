@@ -43,6 +43,13 @@ class CacheService {
     ]);
   }
 
+  async delete(set, key) {
+    if (!this.inited) {
+      return 0;
+    }
+    return await this.client.hDel(set, key);
+  }
+
   async size(set) {
     if (!this.inited) {
       return 0;

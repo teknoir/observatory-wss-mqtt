@@ -7,6 +7,13 @@ class BufferedCacheService extends CacheService {
   constructor() {
     super();
     this.buffer = {};
+    // When each `set`/`key` was last written, so a clear can tell a camera that still sends (events, not only
+    // video) from a stale one. Pruned on flush after a day, like the hash members themselves.
+    this.lastWrite = new Map();
+  }
+
+  lastWriteAt(set, key) {
+    return this.lastWrite.get(`${set}\n${key}`);
   }
 
   async init() {
@@ -44,6 +51,12 @@ class BufferedCacheService extends CacheService {
     }
 
     this.buffer = {};
+    const cutoff = Date.now() - 60 * 60 * 24 * 1000;
+    for (const [k, at] of this.lastWrite) {
+      if (at < cutoff) {
+        this.lastWrite.delete(k);
+      }
+    }
     try {
       await multi.exec();
     } catch (err) {
@@ -61,6 +74,15 @@ class BufferedCacheService extends CacheService {
     }
 
     this.buffer[set][key] = { value, expiration };
+    this.lastWrite.set(`${set}\n${key}`, Date.now());
+  }
+
+  async delete(set, key) {
+    if (this.buffer[set]) {
+      delete this.buffer[set][key];
+    }
+    this.lastWrite.delete(`${set}\n${key}`);
+    return super.delete(set, key);
   }
 }
 
