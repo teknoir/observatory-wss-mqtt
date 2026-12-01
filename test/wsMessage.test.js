@@ -25,3 +25,10 @@ test('getCameraCleared includes the reason when given', () => {
   );
   assert.equal('reason' in WsMessageService.getCameraCleared({ ok: true }).meta, false);
 });
+
+test('getCameraCleared forwards removed when given', () => {
+  const { WsMessageService } = require('../services/wsMessage');
+  const m = WsMessageService.getCameraCleared({ requestId: 'r', device: 'd', peripheralId: 'p', ok: true, removed: 0 });
+  assert.equal(m.meta.removed, 0);
+  assert.equal('reason' in m.meta, false);
+});

@@ -39,10 +39,13 @@ class WsMessageService {
     }
   }
 
-  static getCameraCleared({ requestId, device, peripheralId, ok, reason }) {
+  static getCameraCleared({ requestId, device, peripheralId, ok, reason, removed }) {
     const meta = { requestId, device, peripheralId, ok };
     if (reason !== undefined) {
       meta.reason = reason;
+    }
+    if (removed !== undefined) {
+      meta.removed = removed;
     }
     return {
       type: TYPES.CAMERA_CLEARED,

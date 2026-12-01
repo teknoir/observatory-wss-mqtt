@@ -24,7 +24,7 @@ A camera that has stopped sending stays in the cached camera list (`stat`/`video
 `requestId` is optional; when it is a string of at most 64 characters it is echoed back. The reply goes to the requesting socket only:
 
 ```json
-{ "type": "CAMERA_CLEARED", "meta": { "requestId": "abc-123", "device": "amr-01", "peripheralId": "cam1", "ok": true } }
+{ "type": "CAMERA_CLEARED", "meta": { "requestId": "abc-123", "device": "amr-01", "peripheralId": "cam1", "ok": true, "removed": 2 } }
 ```
 
 On failure `meta.ok` is `false` and `meta.reason` is one of:
@@ -33,7 +33,7 @@ On failure `meta.ok` is `false` and `meta.reason` is one of:
 - `invalid` — `device` or `peripheralId` is missing, not a string, longer than 253 characters, or contains control characters.
 - `error` — the cache could not be updated.
 
-The live window is `TIME_INTERVAL` milliseconds (default 60 s). Clearing is idempotent: a camera that is not cached is reported `ok` with nothing removed. A cleared camera re-appears as soon as it sends again.
+The live window is `TIME_INTERVAL` milliseconds (default 60 s). Clearing is idempotent: a camera that is not cached is reported `ok` with `removed: 0` (`removed` counts the `stat` and `video` entries deleted). A cleared camera re-appears as soon as it sends again.
 
 ## Triggers
 

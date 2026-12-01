@@ -247,6 +247,7 @@ wss.on('connection', function connection(ws, incomingMessage) {
           peripheralId,
           ok: result.ok,
           reason: result.reason,
+          removed: result.removed,
         })));
         break;
       }
