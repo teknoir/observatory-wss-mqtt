@@ -15,7 +15,9 @@ To run the components locally, follow these steps:
 
 ## Clearing a camera
 
-A camera that has stopped sending stays in the cached camera list (`stat`/`video`) until its entries expire (1 day). To remove one on request — for example a "Remove" button on a stale camera in the portal — send a `CLEAR_CAMERA` message on the WebSocket:
+A camera that has stopped sending stays in the cached camera list (`stat`/`video`) until its entries expire (1 day). To remove one on request — for example a "Remove" button on a stale camera in the portal — send a `CLEAR_CAMERA` message on the **internal** WebSocket listener (`INTERNAL_WSS_PORT`, default 8081; `0` turns it off):
+
+The public listener (`WSS_PORT`) is what browsers reach through the teamspace's Observatory route with only a read claim, so it answers every `CLEAR_CAMERA` with `ok: false`, `reason: "forbidden"` and touches nothing. Never route the internal port through a VirtualService; the deployment admits only the portal's service accounts to it (the portal checks write access, unit scope and a rate limit, and audits each removal). The internal listener handles `CLEAR_CAMERA` only and streams nothing.
 
 ```json
 { "type": "CLEAR_CAMERA", "device": "amr-01", "peripheralId": "cam1", "requestId": "abc-123" }
@@ -32,6 +34,7 @@ On failure `meta.ok` is `false` and `meta.reason` is one of:
 - `live` — the camera sent a message within the live window, so it is still streaming and would come straight back.
 - `invalid` — `device` or `peripheralId` is missing, not a string, longer than 253 characters, or contains control characters.
 - `error` — the cache could not be updated.
+- `forbidden` — sent on the public listener.
 
 The live window is `TIME_INTERVAL` milliseconds (default 60 s). Clearing is idempotent: a camera that is not cached is reported `ok` with `removed: 0` (`removed` counts the `stat` and `video` entries deleted). A cleared camera re-appears as soon as it sends again.
 

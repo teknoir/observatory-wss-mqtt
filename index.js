@@ -8,7 +8,7 @@ const { getUniqueID, decomposePeripheralKey, composePeripheralKey, isSubscribedT
 const log = require('./services/logger');
 const SchedulerClass = require('./services/messageScheduler');
 const MessageCollectorClass = require('./services/messageCollector');
-const { clearCamera } = require('./services/cameraClear');
+const { handleClearRequest } = require('./services/cameraClear');
  
 const options = {
   host: "0.0.0.0",
@@ -209,48 +209,10 @@ wss.on('connection', function connection(ws, incomingMessage) {
           maxFrameRate,
         });
         break;
-      case TYPES.CLEAR_CAMERA: {
-        const requestId = typeof data.requestId === 'string' && data.requestId.length <= 64
-          ? data.requestId
-          : undefined;
-
-        let result;
-        try {
-          result = await clearCamera({
-            cache: CacheService,
-            collector: messageCollector,
-            device,
-            peripheralId,
-            now: Date.now(),
-            liveWindowMs: Number(process.env.TIME_INTERVAL) || 60000,
-          });
-        } catch (error) {
-          log.error('camera clear failed', { error });
-          ws.send(JSON.stringify(WsMessageService.getCameraCleared({
-            requestId,
-            device,
-            peripheralId,
-            ok: false,
-            reason: 'error',
-          })));
-          break;
-        }
-
-        if (result.ok) {
-          log.info('camera cleared', { device, peripheralId, removed: result.removed });
-        } else {
-          log.info('camera clear refused', { device, peripheralId, reason: result.reason });
-        }
-        ws.send(JSON.stringify(WsMessageService.getCameraCleared({
-          requestId,
-          device,
-          peripheralId,
-          ok: result.ok,
-          reason: result.reason,
-          removed: result.removed,
-        })));
+      case TYPES.CLEAR_CAMERA:
+        // Never on this (public) listener: see handleClearRequest and the internal listener below.
+        await clearOn(ws, data, false);
         break;
-      }
     }
   });
 
@@ -270,9 +232,47 @@ wss.on('connection', function connection(ws, incomingMessage) {
   );
 });
 
+/** One CLEAR_CAMERA request, answered on `ws` only. */
+function clearOn(ws, data, allowed) {
+  return handleClearRequest({
+    data,
+    send: (msg) => ws.send(msg),
+    allowed,
+    cache: CacheService,
+    collector: messageCollector,
+    now: Date.now(),
+    liveWindowMs: Number(process.env.TIME_INTERVAL) || 60000,
+    log,
+  });
+}
+
+// The internal listener: CLEAR_CAMERA only, nothing streamed. No VirtualService routes this port, and the
+// chart's AuthorizationPolicy admits only the portal's service accounts to it, so the portal's gate (write
+// claim, unit scope, rate limit, audit) cannot be bypassed from a browser. INTERNAL_WSS_PORT=0 turns it off.
+const internalPort = process.env.INTERNAL_WSS_PORT === undefined ? 8081 : Number(process.env.INTERNAL_WSS_PORT);
+const internalWss = internalPort > 0
+  ? new WebSocketServer({ host: '0.0.0.0', port: internalPort, perMessageDeflate: false, maxPayload: 4096 })
+  : null;
+internalWss?.on('connection', (ws) => {
+  ws.on('error', (err) => log.error('internal WS error', { error: err }));
+  ws.on('message', async (dataRaw) => {
+    let data;
+    try {
+      data = JSON.parse(dataRaw);
+    } catch (err) {
+      log.warn('internal WS message is not valid JSON - ignored', { error: err });
+      return;
+    }
+    if (data?.type === TYPES.CLEAR_CAMERA) {
+      await clearOn(ws, data, true);
+    }
+  });
+});
+
 process.on('SIGTERM', () => {
   console.info('SIGTERM signal received.');
   wss?.close();
+  internalWss?.close();
   MQTTService?.disconnect();
 });
 
