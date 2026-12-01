@@ -127,3 +127,62 @@ test('refuses with live when the camera sent any message (a stat write) inside t
   assert.equal(later.ok, true);
   assert.equal(cache.lastWriteAt('stat', key), undefined);
 });
+
+test('handleClearRequest refuses on the public listener and touches nothing', async () => {
+  const { handleClearRequest } = require('../services/cameraClear');
+  const MessageCollector = require('../services/messageCollector');
+  const deleted = [];
+  const sent = [];
+  const log = { warn() {}, info() {}, error() {} };
+  await handleClearRequest({
+    data: { type: 'CLEAR_CAMERA', device: 'd1', peripheralId: 'cam1', requestId: 'r1' },
+    send: (m) => sent.push(JSON.parse(m)),
+    allowed: false,
+    cache: { async delete(set, key) { deleted.push([set, key]); return 1; } },
+    collector: new MessageCollector(),
+    now: Date.now(),
+    liveWindowMs: 60000,
+    log,
+  });
+  assert.equal(deleted.length, 0);
+  assert.deepEqual(sent, [{ type: 'CAMERA_CLEARED', meta: { requestId: 'r1', device: 'd1', peripheralId: 'cam1', ok: false, reason: 'forbidden' } }]);
+});
+
+test('handleClearRequest clears on the internal listener and reports removed', async () => {
+  const { handleClearRequest } = require('../services/cameraClear');
+  const MessageCollector = require('../services/messageCollector');
+  const sent = [];
+  const log = { warn() {}, info() {}, error() {} };
+  await handleClearRequest({
+    data: { type: 'CLEAR_CAMERA', device: 'd1', peripheralId: 'cam1', requestId: 'x'.repeat(65) },
+    send: (m) => sent.push(JSON.parse(m)),
+    allowed: true,
+    cache: { async delete() { return 1; } },
+    collector: new MessageCollector(),
+    now: Date.now(),
+    liveWindowMs: 60000,
+    log,
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].meta.ok, true);
+  assert.equal(sent[0].meta.removed, 2);
+  assert.equal(sent[0].meta.requestId, undefined);
+});
+
+test('handleClearRequest answers error when the cache throws', async () => {
+  const { handleClearRequest } = require('../services/cameraClear');
+  const MessageCollector = require('../services/messageCollector');
+  const sent = [];
+  const log = { warn() {}, info() {}, error() {} };
+  await handleClearRequest({
+    data: { type: 'CLEAR_CAMERA', device: 'd1', peripheralId: 'cam1' },
+    send: (m) => sent.push(JSON.parse(m)),
+    allowed: true,
+    cache: { async delete() { throw new Error('redis down'); } },
+    collector: new MessageCollector(),
+    now: Date.now(),
+    liveWindowMs: 60000,
+    log,
+  });
+  assert.equal(sent[0].meta.reason, 'error');
+});

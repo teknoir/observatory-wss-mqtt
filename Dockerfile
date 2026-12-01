@@ -6,7 +6,7 @@ COPY . .
 
 RUN npm install
 
-EXPOSE 8080
+EXPOSE 8080 8081
 
 # Run the application
 CMD ["npm", "run", "start"]
