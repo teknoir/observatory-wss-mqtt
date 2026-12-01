@@ -13,6 +13,28 @@ To run the components locally, follow these steps:
 ```
 5. WebSocketServer will be available on  [ws://localhost:8080](ws://localhost:8080)
 
+## Clearing a camera
+
+A camera that has stopped sending stays in the cached camera list (`stat`/`video`) until its entries expire (1 day). To remove one on request — for example a "Remove" button on a stale camera in the portal — send a `CLEAR_CAMERA` message on the WebSocket:
+
+```json
+{ "type": "CLEAR_CAMERA", "device": "amr-01", "peripheralId": "cam1", "requestId": "abc-123" }
+```
+
+`requestId` is optional; when it is a string of at most 64 characters it is echoed back. The reply goes to the requesting socket only:
+
+```json
+{ "type": "CAMERA_CLEARED", "meta": { "requestId": "abc-123", "device": "amr-01", "peripheralId": "cam1", "ok": true } }
+```
+
+On failure `meta.ok` is `false` and `meta.reason` is one of:
+
+- `live` — the camera sent a message within the live window, so it is still streaming and would come straight back.
+- `invalid` — `device` or `peripheralId` is missing, not a string, longer than 253 characters, or contains control characters.
+- `error` — the cache could not be updated.
+
+The live window is `TIME_INTERVAL` milliseconds (default 60 s). Clearing is idempotent: a camera that is not cached is reported `ok` with nothing removed. A cleared camera re-appears as soon as it sends again.
+
 ## Triggers
 
 The following triggers are configured in GCP:

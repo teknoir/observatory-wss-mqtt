@@ -21,6 +21,10 @@ class MessageCollector {
     return this.latestMessages.get(key);
   }
 
+  delete(key) {
+    return this.latestMessages.delete(key);
+  }
+
   getAllKeys() {
     return Array.from(this.latestMessages.keys());
   }

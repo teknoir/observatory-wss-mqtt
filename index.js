@@ -8,6 +8,7 @@ const { getUniqueID, decomposePeripheralKey, composePeripheralKey, isSubscribedT
 const log = require('./services/logger');
 const SchedulerClass = require('./services/messageScheduler');
 const MessageCollectorClass = require('./services/messageCollector');
+const { clearCamera } = require('./services/cameraClear');
  
 const options = {
   host: "0.0.0.0",
@@ -175,8 +176,14 @@ wss.on('connection', function connection(ws, incomingMessage) {
   // Send to client existing images from the CacheService
   sendCachedVideo(ws);
 
-  ws.on('message', function message(dataRaw) {
-    const data = JSON.parse(dataRaw);
+  ws.on('message', async function message(dataRaw) {
+    let data;
+    try {
+      data = JSON.parse(dataRaw);
+    } catch (err) {
+      log.warn('WS message is not valid JSON - ignored', { error: err });
+      return;
+    }
     const { device, peripheralId, duration, maxFrameRate } = data;
 
     switch (data.type) {
@@ -202,6 +209,47 @@ wss.on('connection', function connection(ws, incomingMessage) {
           maxFrameRate,
         });
         break;
+      case TYPES.CLEAR_CAMERA: {
+        const requestId = typeof data.requestId === 'string' && data.requestId.length <= 64
+          ? data.requestId
+          : undefined;
+
+        let result;
+        try {
+          result = await clearCamera({
+            cache: CacheService,
+            collector: messageCollector,
+            device,
+            peripheralId,
+            now: Date.now(),
+            liveWindowMs: Number(process.env.TIME_INTERVAL) || 60000,
+          });
+        } catch (error) {
+          log.error('camera clear failed', { error });
+          ws.send(JSON.stringify(WsMessageService.getCameraCleared({
+            requestId,
+            device,
+            peripheralId,
+            ok: false,
+            reason: 'error',
+          })));
+          break;
+        }
+
+        if (result.ok) {
+          log.info('camera cleared', { device, peripheralId, removed: result.removed });
+        } else {
+          log.info('camera clear refused', { device, peripheralId, reason: result.reason });
+        }
+        ws.send(JSON.stringify(WsMessageService.getCameraCleared({
+          requestId,
+          device,
+          peripheralId,
+          ok: result.ok,
+          reason: result.reason,
+        })));
+        break;
+      }
     }
   });
 
