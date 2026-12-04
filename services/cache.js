@@ -30,8 +30,16 @@ class CacheService {
       .connect();
   }
 
-  async set(set, key, value, expiration = 60 * 60 * 24) {
+  /**
+   * `keepExisting`: never replace a value that is already cached for this key (the inference path writes a
+   * richer stat entry than a camera metrics message can), only refresh its expiry.
+   */
+  async set(set, key, value, expiration = 60 * 60 * 24, { keepExisting = false } = {}) {
     if (!this.inited) {
+      return;
+    }
+    if (keepExisting && await this.has(set, key)) {
+      await this.expire(set, key, expiration);
       return;
     }
     if (typeof value === 'object') {
@@ -41,6 +49,20 @@ class CacheService {
       this.client.hSet(set, key, value),
       this.client.sendCommand(['EXPIREMEMBER', set, key, expiration.toString()])
     ]);
+  }
+
+  async has(set, key) {
+    if (!this.inited) {
+      return false;
+    }
+    return (await this.client.hExists(set, key)) === true;
+  }
+
+  async expire(set, key, expiration = 60 * 60 * 24) {
+    if (!this.inited) {
+      return;
+    }
+    await this.client.sendCommand(['EXPIREMEMBER', set, key, expiration.toString()]);
   }
 
   async delete(set, key) {

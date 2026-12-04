@@ -2,6 +2,11 @@ const mqtt = require("mqtt");
 const { timer, getUniqueID, composePeripheralKey } = require('../utils');
 const { WsMessageService } = require('./wsMessage');
 const { MqttMessageService } = require("./mqttMessage");
+const {
+  isCameraStateTopic,
+  cameraIdsFromMetricsMessage,
+  cameraStatEntry,
+} = require('./cameraMetrics');
 const log = require('./logger');
 
 const MQTT_HOST = process.env.MQTT_HOST;
@@ -10,6 +15,9 @@ const MQTT_USER = process.env.MQTT_USER;
 const MQTT_PASS = process.env.MQTT_PASS;
 const brokerUrl = `mqtt://${MQTT_HOST}:${MQTT_PORT}`;
 const TOPIC = process.env.MQTT_IN_0 || `/devices/+/events/inference`;
+const TOPIC_CAMERAS = process.env.MQTT_IN_1 || '/devices/+/state/observatory/cameras';
+const TOPIC_CAMERAS_NVR_LIVE = process.env.MQTT_IN_2 || '/devices/+/state/nvr-live/cameras';
+const SUBSCRIBED_TOPICS = [...new Set([TOPIC, TOPIC_CAMERAS, TOPIC_CAMERAS_NVR_LIVE])];
 const TOPIC_VIDEO = 'front-end-video';
 const RAW_TOPIC_VIDEO = 'raw-front-end-video';
 const TOPIC_ALERT = 'front-end-alert';
@@ -37,7 +45,9 @@ class MQTTService {
       });
       this.client.on("connect", () => {
         log.info('MQTT connected');
-        this.subscribe(TOPIC);
+        for (const topic of SUBSCRIBED_TOPICS) {
+          this.subscribe(topic);
+        }
       });
       this.client.on("message", this.onMessage.bind(this));
     } catch (e) {
@@ -56,6 +66,11 @@ class MQTTService {
   onMessage(topic, bufferMessage) {
     log.debug('------MESSAGE MQTT----', { topic });
     const messageStr = bufferMessage.toString();
+
+    if (isCameraStateTopic(topic)) {
+      return this.cacheCamerasFromMetrics(topic, messageStr);
+    }
+
     const message = JSON.parse(messageStr);
 
     if (typeof message !== 'object' || message === null) {
@@ -79,6 +94,36 @@ class MQTTService {
       if (device && peripheralId) {
         this.setCacheFn('video', composePeripheralKey({ device, peripheralId }), frontEndVideoMessage, videoExpiration);
       }
+    }
+  }
+
+  /**
+   * Fill the 'stat' camera list from a camera metrics document. Never replaces a richer entry (the inference
+   * path's `{ info: peripheral }`): an existing one only gets its expiry refreshed. Never throws.
+   */
+  async cacheCamerasFromMetrics(topic, messageStr) {
+    try {
+      const cameraIds = cameraIdsFromMetricsMessage(messageStr);
+      if (cameraIds.length === 0) {
+        return;
+      }
+
+      const device = this.getDeviceFromTopic(topic);
+      if (!device || !this.setCacheFn) {
+        return;
+      }
+
+      for (const camera of cameraIds) {
+        await this.setCacheFn(
+          'stat',
+          composePeripheralKey({ device, peripheralId: camera }),
+          cameraStatEntry(camera),
+          statExpiration,
+          { keepExisting: true },
+        );
+      }
+    } catch (e) {
+      log.debug('camera metrics message ignored', { topic, error: e });
     }
   }
 
@@ -107,7 +152,7 @@ class MQTTService {
   }
 
   getDeviceFromTopic(topic) {
-    const res = topic.match(/\/devices\/(?<device>.+)\/events\/inference/);
+    const res = topic.match(/^\/devices\/(?<device>[^/]+)\/(?:events\/inference|state\/[^/]+\/cameras)$/);
     return res?.[1];
   }
 
