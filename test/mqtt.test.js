@@ -46,8 +46,8 @@ test('getDeviceFromTopic reads the device from both camera state topics', () => 
 test('getDeviceFromTopic returns undefined for other topics', () => {
   const service = new MQTTServiceClass();
 
-  assert.equal(service.getDeviceFromTopic('front-end-video'), undefined);
-  assert.equal(service.getDeviceFromTopic('/devices/lab-robot/commands/framerates'), undefined);
+  assert.equal(service.getDeviceFromTopic('/devices/lab-robot/commands/start'), undefined);
+  assert.equal(service.getDeviceFromTopic('/devices/lab-robot/events/other'), undefined);
 });
 
 for (const topic of ['/devices/lab-robot/state/observatory/cameras', '/devices/lab-robot/state/nvr-live/cameras']) {
@@ -91,6 +91,36 @@ test('a non-Metrics kind, invalid JSON and an empty metrics array write nothing 
   for (const document of documents) {
     await assert.doesNotReject(service.onMessage(topic, Buffer.from(document)));
   }
+
+  assert.deepEqual(calls, []);
+});
+
+test('an inference message writes the rich stat entry and nothing else', async () => {
+  const { service, calls } = serviceWithRecorder();
+  const peripheral = { id: 'cam1', name: 'Loading dock', type: 'camera' };
+
+  await service.onMessage('/devices/lab-robot/events/inference', Buffer.from(JSON.stringify({
+    topic: 'some-topic',
+    data: { peripheral, image: 'x' },
+  })));
+
+  assert.equal(calls.length, 1);
+  const [set, key, value, expiration] = calls[0];
+  assert.equal(set, 'stat');
+  assert.deepEqual(JSON.parse(key), { device: 'lab-robot', peripheralId: 'cam1' });
+  assert.deepEqual(value, { info: peripheral });
+  assert.equal(expiration, STAT_EXPIRATION);
+  // No image path is left to publish or relay frames.
+  assert.equal(service.publish, undefined);
+  assert.equal(service.sendFn, undefined);
+});
+
+test('invalid JSON on the inference topic does not throw and writes nothing', async () => {
+  const { service, calls } = serviceWithRecorder();
+
+  await assert.doesNotReject(async () => {
+    await service.onMessage('/devices/lab-robot/events/inference', Buffer.from('{not json'));
+  });
 
   assert.deepEqual(calls, []);
 });

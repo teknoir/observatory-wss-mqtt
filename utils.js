@@ -6,34 +6,10 @@ const getUniqueID = function () {
   return s4() + s4() + '-' + s4();
 };
 
-const timer = ms => new Promise(res => setTimeout(res, ms))
-
 function composePeripheralKey(data) {
   const device = data?.device ?? '';
   const peripheralId = (data?.data?.peripheral?.id || data?.peripheralId) ?? '';
   return JSON.stringify({ device, peripheralId });
-}
-
-/**
- * The camera a stream message belongs to. NVR frames carry it under `data.peripheral`, older apps at the top level.
- */
-function peripheralIdOf(data) {
-  return data?.data?.peripheral?.id ?? data?.peripheral?.id;
-}
-
-/**
- * Whether a socket opened with `?device=` and/or `?peripheral=` wants this stream message.
- */
-function isSubscribedToData(subscriber, data) {
-  if (subscriber.device && subscriber.device != data?.device) {
-    return false;
-  }
-
-  if (subscriber.peripheral && subscriber.peripheral != peripheralIdOf(data)) {
-    return false;
-  }
-
-  return true;
 }
 
 function decomposePeripheralKey(key) {
@@ -48,9 +24,6 @@ function decomposePeripheralKey(key) {
 
 module.exports = {
   getUniqueID,
-  timer,
   composePeripheralKey,
   decomposePeripheralKey,
-  isSubscribedToData,
-  peripheralIdOf,
 }
