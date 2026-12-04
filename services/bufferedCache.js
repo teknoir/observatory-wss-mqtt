@@ -21,7 +21,7 @@ class BufferedCacheService extends CacheService {
 
     logger.debug('BufferedCacheService inited');
 
-    setInterval(() => {
+    this.flushTimer = setInterval(() => {
       this.flushBuffer().catch(err => {
         logger.error('Error flushing buffer', { error: err });
       });
@@ -43,8 +43,13 @@ class BufferedCacheService extends CacheService {
     const multi = this.client.multi();
     for (const set of keys) {
       const entries = this.buffer[set];
-      for (const [key, { value, expiration }] of Object.entries(entries)) {
-        multi.hSet(set, key, value);
+      for (const [key, { value, expiration, onlyIfAbsent }] of Object.entries(entries)) {
+        // A keepExisting write buffered while KeyDB was unreachable must not replace a richer member.
+        if (onlyIfAbsent) {
+          multi.hSetNX(set, key, value);
+        } else {
+          multi.hSet(set, key, value);
+        }
         multi.addCommand(['EXPIREMEMBER', set, key, expiration.toString()]);
       }
       logger.debug(`Flushing buffer to Redis for set '${set}': ${Object.keys(entries).length} entries`);
@@ -73,11 +78,22 @@ class BufferedCacheService extends CacheService {
         this.lastWrite.set(`${set}\n${key}`, Date.now());
         return;
       }
+      if (!this.inited) {
+        // KeyDB cannot say whether a richer member exists: buffer it, written only if absent (HSETNX).
+        this.bufferValue(set, key, value, expiration, { onlyIfAbsent: true });
+        return;
+      }
       if (await super.has(set, key)) {
         await super.expire(set, key, expiration);
+        this.lastWrite.set(`${set}\n${key}`, Date.now());
         return;
       }
     }
+
+    this.bufferValue(set, key, value, expiration);
+  }
+
+  bufferValue(set, key, value, expiration, { onlyIfAbsent = false } = {}) {
 
     if (!this.buffer[set]) {
       this.buffer[set] = {};
@@ -87,8 +103,17 @@ class BufferedCacheService extends CacheService {
       value = JSON.stringify(value);
     }
 
-    this.buffer[set][key] = { value, expiration };
+    this.buffer[set][key] = onlyIfAbsent ? { value, expiration, onlyIfAbsent } : { value, expiration };
     this.lastWrite.set(`${set}\n${key}`, Date.now());
+  }
+
+  /** On shutdown: stop the flush timer, write what is buffered, and close the KeyDB client. */
+  async close() {
+    clearInterval(this.flushTimer);
+    await this.flushBuffer();
+    if (this.client?.isOpen) {
+      await this.client.quit();
+    }
   }
 
   async delete(set, key) {
