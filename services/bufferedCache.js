@@ -64,7 +64,21 @@ class BufferedCacheService extends CacheService {
     }
   }
 
-  async set(set, key, value, expiration = 60 * 60 * 24) {
+  async set(set, key, value, expiration = 60 * 60 * 24, options = {}) {
+    if (options.keepExisting) {
+      const buffered = this.buffer[set]?.[key];
+      if (buffered) {
+        // A pending write for this key is at least as rich: keep its value, refresh only the expiry.
+        buffered.expiration = expiration;
+        this.lastWrite.set(`${set}\n${key}`, Date.now());
+        return;
+      }
+      if (await super.has(set, key)) {
+        await super.expire(set, key, expiration);
+        return;
+      }
+    }
+
     if (!this.buffer[set]) {
       this.buffer[set] = {};
     }

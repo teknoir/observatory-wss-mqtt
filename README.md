@@ -13,6 +13,24 @@ To run the components locally, follow these steps:
 ```
 5. WebSocketServer will be available on  [ws://localhost:8080](ws://localhost:8080)
 
+## MQTT topics
+
+The service subscribes to three topics (each overridable, shown with its default):
+
+| Env | Topic | Feeds |
+|---|---|---|
+| `MQTT_IN_0` | `/devices/+/events/inference` | the image stream (`video` cache) and the rich per-camera `stat` entries |
+| `MQTT_IN_1` | `/devices/+/state/observatory/cameras` | the camera list (`stat` cache) from the event-processing app's camera metrics |
+| `MQTT_IN_2` | `/devices/+/state/nvr-live/cameras` | the camera list (`stat` cache) from the NVR relay sidecar's camera metrics, including relay-only cameras |
+
+The `stat` cache is the camera list the platform reads (`CACHE_STAT`). Besides the inference messages it is kept filled by the two camera metrics topics, so it no longer empties once devices stop publishing inference frames. Both topics carry the same document:
+
+```json
+{"apiVersion":"teknoir.org/v1","kind":"Metrics","metadata":{"name":"..."},"spec":{"metrics":[{"metricId":"camera_up","labels":{"camera":"lab-robot"},"value":1}]}}
+```
+
+Every distinct `labels.camera` in a `Metrics` document is written as a minimal `stat` entry (`{ "info": { "id": "<camera>", "name": "<camera>" } }`) with the usual one-day expiry (`statExpiration`). An entry that already exists — in particular the richer `{ "info": peripheral }` from the inference path — is never replaced by this minimal one; only its expiry is refreshed. Anything else on those topics (invalid JSON, a non-`Metrics` `kind`, no `spec.metrics`) is ignored.
+
 ## Clearing a camera
 
 A camera that has stopped sending stays in the cached camera list (`stat`/`video`) until its entries expire (1 day). To remove one on request — for example a "Remove" button on a stale camera in the portal — send a `CLEAR_CAMERA` message on the **internal** WebSocket listener (`INTERNAL_WSS_PORT`, default 8081; `0` turns it off):
