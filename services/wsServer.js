@@ -4,7 +4,71 @@
 const { getUniqueID, decomposePeripheralKey } = require('../utils');
 const { TYPES, WsMessageService } = require('./wsMessage');
 const { handleClearRequest } = require('./cameraClear');
+const { sanitizeStatEntry } = require('./peripheralSanitizer');
 const defaultLog = require('./logger');
+
+function parseAllowedOrigins(raw) {
+  if (!raw || typeof raw !== 'string') {
+    return [];
+  }
+  const origins = [];
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        origins.push(parsed.origin.toLowerCase());
+      }
+    } catch {
+      // Ignore malformed entries.
+    }
+  }
+  return origins;
+}
+
+/**
+ * Validate a browser Origin header on WebSocket upgrade to prevent cross-site
+ * WebSocket hijacking (CSWSH). Non-browser / internal clients omit Origin and
+ * are permitted; browser requests must match either ALLOWED_ORIGINS (when set)
+ * or same-origin with the HTTP Host header.
+ */
+function isAllowedOrigin(origin, host, allowedOrigins = []) {
+  if (!origin) {
+    return true;
+  }
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+  if (allowedOrigins.length > 0) {
+    return allowedOrigins.includes(parsed.origin.toLowerCase());
+  }
+  if (!host || typeof host !== 'string') {
+    return false;
+  }
+  return parsed.host.toLowerCase() === host.toLowerCase();
+}
+
+function createVerifyClient({ allowedOrigins = [], log = defaultLog } = {}) {
+  return (info, done) => {
+    const origin = info?.origin || info?.req?.headers?.origin;
+    const host = info?.req?.headers?.host;
+    if (isAllowedOrigin(origin, host, allowedOrigins)) {
+      done(true);
+      return;
+    }
+    log.warn('Rejected WebSocket upgrade with disallowed Origin', { origin, host });
+    done(false, 403, 'Forbidden');
+  };
+}
 
 const DEFAULT_LIVE_WINDOW_MS = 60000;
 
@@ -28,7 +92,7 @@ async function sendCacheStat(ws, cache) {
         };
       }
 
-      stat.devices[device].peripherals[peripheralId] = message;
+      stat.devices[device].peripherals[peripheralId] = sanitizeStatEntry(message);
     });
   }
 
@@ -105,4 +169,10 @@ function attachInternal(wss, { cache, log = defaultLog, liveWindowMs = defaultLi
   });
 }
 
-module.exports = { attachPublic, attachInternal };
+module.exports = {
+  attachPublic,
+  attachInternal,
+  parseAllowedOrigins,
+  isAllowedOrigin,
+  createVerifyClient,
+};

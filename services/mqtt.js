@@ -5,6 +5,7 @@ const {
   cameraIdsFromMetricsMessage,
   cameraStatEntry,
 } = require('./cameraMetrics');
+const { sanitizePeripheral } = require('./peripheralSanitizer');
 const log = require('./logger');
 
 const MQTT_HOST = process.env.MQTT_HOST;
@@ -80,7 +81,12 @@ class MQTTService {
     const peripheralId = peripheral?.id;
     // caching key if not exists to collect statistics for each device and peripheral
     if (device && peripheralId) {
-      this.setCacheFn('stat', composePeripheralKey({ device, peripheralId }), { info: peripheral }, statExpiration);
+      this.setCacheFn(
+        'stat',
+        composePeripheralKey({ device, peripheralId }),
+        { info: sanitizePeripheral(peripheral) },
+        statExpiration,
+      );
     }
   }
 

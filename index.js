@@ -2,13 +2,21 @@ require('dotenv').config();
 const { WebSocketServer } = require('ws');
 const { MQTTServiceClass } = require("./services/mqtt");
 const CacheServiceClass = require("./services/bufferedCache");
-const { attachPublic, attachInternal } = require('./services/wsServer');
+const {
+  attachPublic,
+  attachInternal,
+  parseAllowedOrigins,
+  createVerifyClient,
+} = require('./services/wsServer');
 
+const allowedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
 const options = {
   host: "0.0.0.0",
   port: process.env.WSS_PORT || 8080,
   perMessageDeflate: false,
-}
+  maxPayload: 4096,
+  verifyClient: createVerifyClient({ allowedOrigins }),
+};
 
 const wss = new WebSocketServer(options);
 
