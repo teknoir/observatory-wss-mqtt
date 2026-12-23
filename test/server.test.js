@@ -2,7 +2,13 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { WebSocketServer, WebSocket } = require('ws');
-const { attachPublic, attachInternal } = require('../services/wsServer');
+const {
+  attachPublic,
+  attachInternal,
+  parseAllowedOrigins,
+  isAllowedOrigin,
+  createVerifyClient,
+} = require('../services/wsServer');
 const { composePeripheralKey } = require('../utils');
 
 const quietLog = { info() {}, warn() {}, error() {}, debug() {} };
@@ -28,8 +34,8 @@ function fakeCache({ entries = {}, lastWrite = {} } = {}) {
   return cache;
 }
 
-async function startServer(t, attach, cache) {
-  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+async function startServer(t, attach, cache, wssOptions = {}) {
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, ...wssOptions });
   attach(wss, { cache, log: quietLog, liveWindowMs: LIVE_WINDOW_MS });
   await once(wss, 'listening');
   const { port } = wss.address();
@@ -160,4 +166,81 @@ test('CLEAR_CAMERA on the internal listener refuses a live camera', async (t) =>
     meta: { device: 'amr-01', peripheralId: 'cam1', ok: false, reason: 'live' },
   });
   assert.deepEqual(cache.deleted, []);
+});
+
+test('CACHE_STAT strips credentials, stream URIs, and extra fields from pre-existing cached entries', async (t) => {
+  const key = composePeripheralKey({ device: 'amr-01', peripheralId: 'cam1' });
+  const cache = fakeCache({
+    entries: {
+      stat: {
+        [key]: {
+          info: {
+            id: 'cam1',
+            name: 'Loading dock',
+            url: 'rtsp://admin:pw@10.0.0.2/stream',
+            token: 'secret',
+            custom: 'rtsp://10.0.0.3/raw',
+          },
+          image: 'leaked-frame',
+        },
+      },
+    },
+  });
+  const url = await startServer(t, attachPublic, cache);
+  const client = await connect(t, `${url}?skipstream=true`);
+
+  assert.deepEqual(await client.next(), {
+    type: 'CACHE_STAT',
+    meta: {
+      size: 1,
+      devices: {
+        'amr-01': {
+          peripherals: {
+            cam1: { info: { id: 'cam1', name: 'Loading dock' } },
+          },
+        },
+      },
+    },
+  });
+});
+
+test('public listener Origin validation blocks cross-origin browser upgrades and permits same-origin or no-Origin clients', async (t) => {
+  assert.equal(isAllowedOrigin(undefined, 'teknoir.cloud'), true);
+  assert.equal(isAllowedOrigin('https://teknoir.cloud', 'teknoir.cloud'), true);
+  assert.equal(isAllowedOrigin('https://evil.example', 'teknoir.cloud'), false);
+  assert.equal(isAllowedOrigin('null', 'teknoir.cloud'), false);
+  assert.equal(isAllowedOrigin('file:///etc/passwd', 'teknoir.cloud'), false);
+  assert.equal(
+    isAllowedOrigin('https://app.teknoir.cloud', 'ws.teknoir.cloud', parseAllowedOrigins('https://app.teknoir.cloud, https://teknoir.cloud')),
+    true,
+  );
+  assert.equal(
+    isAllowedOrigin('https://evil.example', 'ws.teknoir.cloud', parseAllowedOrigins('https://app.teknoir.cloud')),
+    false,
+  );
+
+  const url = await startServer(t, attachPublic, fakeCache(), {
+    verifyClient: createVerifyClient({ log: quietLog }),
+  });
+  const { host } = new URL(url);
+
+  // Cross-origin browser request is rejected with HTTP 403.
+  const rejected = await new Promise((resolve) => {
+    const ws = new WebSocket(url, { origin: 'https://evil.example' });
+    ws.on('unexpected-response', (_req, res) => resolve(res.statusCode));
+    ws.on('open', () => {
+      ws.terminate();
+      resolve(200);
+    });
+  });
+  assert.equal(rejected, 403);
+
+  // Same-origin browser request succeeds.
+  const sameOriginWs = new WebSocket(url, { origin: `http://${host}` });
+  await once(sameOriginWs, 'open');
+  sameOriginWs.terminate();
+
+  // Internal/non-browser client (no Origin header) succeeds.
+  const internalClient = await connect(t, url);
+  assert.deepEqual(await internalClient.next(), { type: 'CACHE_STAT', meta: { size: 0, devices: {} } });
 });

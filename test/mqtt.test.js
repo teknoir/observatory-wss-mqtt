@@ -115,6 +115,40 @@ test('an inference message writes the rich stat entry and nothing else', async (
   assert.equal(service.sendFn, undefined);
 });
 
+test('an inference message strips credentials and stream URIs from peripheral metadata before caching', async () => {
+  const { service, calls } = serviceWithRecorder();
+  const peripheral = {
+    id: 'cam1',
+    name: 'Loading dock',
+    type: 'camera',
+    resolution: '1920x1080',
+    rtspUrl: 'rtsp://admin:hunter2@10.0.0.5:554/stream1',
+    stream_uri: 'rtsp://10.0.0.5/live',
+    password: 'super-secret-password',
+    credentials: { user: 'admin', token: 'tok-123' },
+    feed: 'rtsp://cam:pw@10.0.0.6/h264',
+    webhook: 'https://user:pass@internal.local/hook',
+    nested: { zone: 'bay-1', apiKey: 'secret-key' },
+  };
+
+  await service.onMessage('/devices/lab-robot/events/inference', Buffer.from(JSON.stringify({
+    topic: 'some-topic',
+    data: { peripheral, image: 'base64-frame' },
+  })));
+
+  assert.equal(calls.length, 1);
+  const [, , value] = calls[0];
+  assert.deepEqual(value, {
+    info: {
+      id: 'cam1',
+      name: 'Loading dock',
+      type: 'camera',
+      resolution: '1920x1080',
+      nested: { zone: 'bay-1' },
+    },
+  });
+});
+
 test('invalid JSON on the inference topic does not throw and writes nothing', async () => {
   const { service, calls } = serviceWithRecorder();
 
